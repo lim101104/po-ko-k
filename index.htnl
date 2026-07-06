@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>生长林 · Growth Grove</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,500;1,9..144,400&family=Inter:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg-deep: #0A120E;
+    --bg-vignette: #060A08;
+    --bark: #6B5642;
+    --leaf-1: #7FA06B;
+    --leaf-2: #B7CE95;
+    --ember: #E8B25C;
+    --mist: #CBD9CE;
+    --text-dim: rgba(203, 217, 206, 0.55);
+  }
+  *{ box-sizing: border-box; }
+  html, body{
+    margin:0; padding:0; width:100%; height:100%;
+    background: radial-gradient(ellipse at 50% 30%, #101B14 0%, var(--bg-deep) 55%, var(--bg-vignette) 100%);
+    overflow:hidden;
+    font-family: 'Inter', sans-serif;
+  }
+  canvas{
+    display:block;
+    position:absolute; top:0; left:0;
+    cursor: crosshair;
+  }
+  .ui{
+    position:fixed;
+    pointer-events:none;
+    color: var(--mist);
+    z-index: 10;
+  }
+  .title-block{
+    top: 32px; left: 40px;
+    max-width: 380px;
+  }
+  .eyebrow{
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--ember);
+    opacity: 0.85;
+    margin: 0 0 10px 0;
+  }
+  h1{
+    font-family:'Fraunces', serif;
+    font-weight: 300;
+    font-style: italic;
+    font-size: clamp(28px, 4vw, 42px);
+    line-height: 1.05;
+    margin: 0 0 12px 0;
+    color: #E8EFE6;
+  }
+  .desc{
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: var(--text-dim);
+    max-width: 300px;
+  }
+  .stats{
+    bottom: 28px; left: 40px;
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.05em;
+    color: var(--text-dim);
+    display:flex; gap:24px;
+  }
+  .stats span b{
+    color: var(--leaf-2);
+    font-weight: 500;
+  }
+  .hint{
+    bottom: 28px; right: 40px;
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 11px;
+    color: var(--text-dim);
+    text-align:right;
+    opacity: 0.7;
+    transition: opacity 0.6s ease;
+  }
+  .hint.hide{ opacity: 0; }
+  .clear-btn{
+    position:fixed; top:32px; right:40px;
+    z-index: 10;
+    background: transparent;
+    border: 1px solid rgba(203,217,206,0.25);
+    color: var(--text-dim);
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 8px 14px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.25s ease;
+  }
+  .clear-btn:hover{
+    border-color: var(--ember);
+    color: var(--ember);
+  }
+  @media (prefers-reduced-motion: reduce){
+    * { animation: none !important; }
+  }
+  @media (max-width: 640px){
+    .title-block{ top:20px; left:20px; max-width: 240px; }
+    h1{ font-size: 24px; }
+    .desc{ font-size: 12px; }
+    .stats{ left:20px; bottom:20px; gap:16px; }
+    .hint{ right:20px; bottom:20px; }
+    .clear-btn{ top:20px; right:20px; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="grove"></canvas>
+
+<div class="ui title-block">
+  <p class="eyebrow">一次点击，一棵此生仅有的树</p>
+  <h1>生长林<br>Growth&nbsp;Grove</h1>
+  <p class="desc">点击画布，看一棵独一无二的树从那一点生长出来。角度、弯曲、叶色，全部由那一次点击的坐标与时间即兴生成，永不重复。</p>
+</div>
+
+<button class="clear-btn" id="clearBtn">清空林地</button>
+
+<div class="ui stats">
+  <span>已种下 <b id="treeCount">0</b> 棵</span>
+  <span>风向 <b id="windDir">→</b></span>
+</div>
+
+<div class="ui hint" id="hint">点击 / 轻触 任意位置来种树</div>
+
+<script>
+(function(){
+  const canvas = document.getElementById('grove');
+  const ctx = canvas.getContext('2d');
+  const hint = document.getElementById('hint');
+  const treeCountEl = document.getElementById('treeCount');
+  const windDirEl = document.getElementById('windDir');
+  const clearBtn = document.getElementById('clearBtn');
+
+  let W, H, DPR;
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---- ambient wind ----
+  let windPhase = Math.random() * 1000;
+  let windStrength = 0;
+
+  // ---- rng helper: mulberry32 seeded ----
+  function mulberry32(seed){
+    return function(){
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    }
+  }
+
+  // ---- tree model ----
+  // Each tree: a list of branches (segments) built once via recursive L-system-ish generator,
+  // each branch has growth timing so it animates in, plus a gentle continuous sway.
+  let trees = [];
+  let treeCount = 0;
+
+  const palettes = [
+    { leaf1: '#7FA06B', leaf2: '#B7CE95', bark: '#6B5642' },
+    { leaf1: '#6F9B84', leaf2: '#CFE1B9', bark: '#5E4A3B' },
+    { leaf1: '#8FAE6B', leaf2: '#E8D9A0', bark: '#4A3B2E' },
+    { leaf1: '#5F8F6E', leaf2: '#A9C79C', bark: '#736051' },
+    { leaf1: '#799F7A', leaf2: '#D8C58A', bark: '#5A4638' },
+  ];
+
+  function buildTree(x, y, seed){
+    const rand = mulberry32(seed);
+    const palette = palettes[Math.floor(rand() * palettes.length)];
+    const scale = 0.75 + rand() * 0.65; // overall size variance
+    const maxDepth = 8 + Math.floor(rand() * 3); // 8-10
+    const baseLen = (60 + rand() * 40) * scale;
+    const branches = [];
+    const leaves = [];
+    let order = 0;
+
+    function grow(px, py, angle, len, depth, thickness, delay){
+      if (depth > maxDepth || len < 3){
+        // leaf bud at tip
+        if (depth > 3 && rand() < 0.9){
+          leaves.push({
+            x: px, y: py,
+            r: 2.5 + rand() * 3.5,
+            hueShift: rand(),
+            delay: delay,
+            sway: rand() * Math.PI * 2,
+            swaySpeed: 0.6 + rand() * 0.8
+          });
+        }
+        return;
+      }
+      const nx = px + Math.cos(angle) * len;
+      const ny = py + Math.sin(angle) * len;
+      order++;
+      branches.push({
+        x1: px, y1: py, x2: nx, y2: ny,
+        thickness: thickness,
+        delay: delay,
+        order: order,
+        swayAmp: (maxDepth - depth) * 0.0009 + 0.002,
+        swaySeed: rand() * Math.PI * 2
+      });
+
+      const branchDelay = delay + 0.02 + rand() * 0.015;
+      // number of children
+      const nChildren = depth < 2 ? 2 : (rand() < 0.72 ? 2 : (rand() < 0.5 ? 1 : 3));
+      for (let i = 0; i < nChildren; i++){
+        const spread = 0.35 + rand() * 0.45;
+        const dir = (i - (nChildren - 1) / 2);
+        const childAngle = angle + dir * spread + (rand() - 0.5) * 0.18;
+        const childLen = len * (0.68 + rand() * 0.16);
+        grow(nx, ny, childAngle, childLen, depth + 1, thickness * 0.72, branchDelay);
+      }
+    }
+
+    // trunk grows upward with slight random lean
+    const startAngle = -Math.PI / 2 + (rand() - 0.5) * 0.3;
+    grow(x, y, startAngle, baseLen, 0, 7 * scale, 0);
+
+    const totalDelay = branches.reduce((m, b) => Math.max(m, b.delay), 0) + 0.3;
+
+    return {
+      x, y, palette, branches, leaves,
+      birth: performance.now(),
+      growDuration: 1400 + maxDepth * 90,
+      maxOrder: order,
+      seed
+    };
+  }
+
+  function plantTree(x, y){
+    const seed = Math.floor(x * 7919 + y * 104729 + performance.now());
+    trees.push(buildTree(x, y, seed));
+    treeCount++;
+    treeCountEl.textContent = treeCount;
+    if (hint && !hint.classList.contains('hide')) hint.classList.add('hide');
+    // cap memory: keep last 40 trees
+    if (trees.length > 40) trees.shift();
+  }
+
+  // ---- ground line (subtle) ----
+  function drawGround(now){
+    const t = now * 0.00002;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(120,140,120,0.10)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 20){
+      const y = H - 2 + Math.sin(x * 0.01 + t * 10) * 1.2;
+      if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function hexToRgb(hex){
+    const v = parseInt(hex.slice(1), 16);
+    return [ (v >> 16) & 255, (v >> 8) & 255, v & 255 ];
+  }
+  function lerpColor(c1, c2, t){
+    const a = hexToRgb(c1), b = hexToRgb(c2);
+    const r = a[0] + (b[0]-a[0])*t;
+    const g = a[1] + (b[1]-a[1])*t;
+    const bl = a[2] + (b[2]-a[2])*t;
+    return `rgb(${r|0},${g|0},${bl|0})`;
+  }
+
+  function drawTree(tree, now){
+    const age = now - tree.birth;
+    const growT = Math.min(1, age / tree.growDuration);
+    const windSway = Math.sin(windPhase) * windStrength;
+
+    for (const b of tree.branches){
+      const localT = Math.max(0, Math.min(1, (growT * (tree.maxOrder + 5) - b.order) ));
+      if (localT <= 0) continue;
+
+      const swayAmt = Math.sin(now * 0.0012 + b.swaySeed) * b.swayAmp * (10 + b.order) + windSway * b.swayAmp * 40;
+
+      const x1 = b.x1 + swayAmt * (b.y1 - tree.y) * 0.02;
+      const y1 = b.y1;
+      const x2raw = b.x1 + (b.x2 - b.x1) * localT;
+      const y2raw = b.y1 + (b.y2 - b.y1) * localT;
+      const x2 = x2raw + swayAmt * (y2raw - tree.y) * 0.02;
+      const y2 = y2raw;
+
+      const depthT = 1 - (b.thickness / 7);
+      const col = lerpColor(tree.palette.bark, tree.palette.leaf1, Math.min(1, depthT * 1.1));
+
+      ctx.strokeStyle = col;
+      ctx.lineWidth = Math.max(0.6, b.thickness * (0.4 + growT * 0.6));
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = 0.92;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // leaves
+    for (const lf of tree.leaves){
+      const leafAge = age - lf.delay * tree.growDuration;
+      if (leafAge < 0) continue;
+      const leafT = Math.min(1, leafAge / 500);
+      const bob = Math.sin(now * 0.0016 * lf.swaySpeed + lf.sway) * 2.2;
+      const bobX = bob + windSway * 14;
+      const col = lerpColor(tree.palette.leaf1, tree.palette.leaf2, lf.hueShift);
+      ctx.save();
+      ctx.globalAlpha = 0.85 * leafT;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.ellipse(lf.x + bobX, lf.y + bob * 0.5, lf.r * leafT, lf.r * 0.72 * leafT, bob * 0.05, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // ---- firefly ambience ----
+  const fireflies = Array.from({length: 22}, () => ({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    r: 0.6 + Math.random() * 1.2,
+    phase: Math.random() * Math.PI * 2,
+    speed: 0.15 + Math.random() * 0.25,
+    driftX: (Math.random() - 0.5) * 0.15,
+    driftY: (Math.random() - 0.5) * 0.1
+  }));
+
+  function drawFireflies(now){
+    for (const f of fireflies){
+      f.x += f.driftX; f.y += f.driftY;
+      if (f.x < -10) f.x = W + 10; if (f.x > W + 10) f.x = -10;
+      if (f.y < -10) f.y = H + 10; if (f.y > H + 10) f.y = -10;
+      const glow = 0.3 + 0.7 * Math.abs(Math.sin(now * 0.001 * f.speed + f.phase));
+      ctx.save();
+      ctx.globalAlpha = glow * 0.5;
+      ctx.fillStyle = '#E8B25C';
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r * 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function updateWind(now){
+    windPhase = now * 0.00035;
+    windStrength = 0.4 + Math.sin(now * 0.00007) * 0.35;
+    const dir = Math.sin(windPhase) >= 0 ? '→' : '←';
+    windDirEl.textContent = dir;
+  }
+
+  function loop(now){
+    ctx.clearRect(0, 0, W, H);
+    updateWind(now);
+    drawGround(now);
+    drawFireflies(now);
+    for (const t of trees) drawTree(t, now);
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  function handlePlant(clientX, clientY){
+    const rect = canvas.getBoundingClientRect();
+    plantTree(clientX - rect.left, clientY - rect.top);
+  }
+
+  canvas.addEventListener('click', (e) => handlePlant(e.clientX, e.clientY));
+  canvas.addEventListener('touchstart', (e) => {
+    if (e.touches.length){
+      handlePlant(e.touches[0].clientX, e.touches[0].clientY);
+    }
+  }, { passive: true });
+
+  clearBtn.addEventListener('click', () => {
+    trees = [];
+    treeCount = 0;
+    treeCountEl.textContent = 0;
+    hint.classList.remove('hide');
+  });
+
+  // plant one seed tree on load, gently, after a short delay
+  setTimeout(() => {
+    plantTree(W * 0.5, H * 0.62);
+  }, 400);
+
+})();
+</script>
+
+</body>
+</html>
